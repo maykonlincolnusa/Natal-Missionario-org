@@ -1,0 +1,28 @@
+[project]
+name = "backend"
+version = "0.1.0"
+description = "Add your description here"
+authors = [
+    { name = "Maykon Lincoln", email = "maykonlincolnusa@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.165.0",
+    "google-cloud-firestore>=2.34.1",
+    "pydantic-settings>=2.16.3",
+    "pydantic[email]>=2.0",
+    "pyjwt>=2.15.1",
+    "python-multipart>=0.0.34",
+    "scikit-learn>=1.9.1",
+    "sqlalchemy>=2.0",
+    "uvicorn[standard]>=0.54.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
