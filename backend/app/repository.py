@@ -42,6 +42,19 @@ def _parse_reasons(raw: str | None) -> list[str]:
         return []
 
 
+def _parse_extras(raw: str | None) -> dict[str, str]:
+    decrypted = decrypt_pii(raw)
+    if not decrypted:
+        return {}
+    try:
+        parsed = json.loads(decrypted)
+        if isinstance(parsed, dict):
+            return {str(k): str(v) for k, v in parsed.items()}
+    except (ValueError, TypeError):
+        pass
+    return {}
+
+
 class ConflictError(Exception):
     """Raised when a unique constraint (email or CPF) is violated."""
 
@@ -78,6 +91,11 @@ class BeneficiaryRecord:
     endereco_numero: str | None
     endereco_bairro: str | None
     endereco_complemento: str | None
+    maps_place_id: str | None
+    maps_formatted_address: str | None
+    maps_lat: float | None
+    maps_lng: float | None
+    dados_extras: dict[str, str]
     observacoes: str | None
     origem: str
     status: str
@@ -165,6 +183,11 @@ def _beneficiary_from_orm(b: Beneficiary) -> BeneficiaryRecord:
         endereco_numero=decrypt_pii(b.endereco_numero),
         endereco_bairro=decrypt_pii(b.endereco_bairro),
         endereco_complemento=decrypt_pii(b.endereco_complemento),
+        maps_place_id=b.maps_place_id,
+        maps_formatted_address=decrypt_pii(b.maps_formatted_address),
+        maps_lat=b.maps_lat,
+        maps_lng=b.maps_lng,
+        dados_extras=_parse_extras(b.dados_extras),
         observacoes=decrypt_pii(b.observacoes),
         origem=b.origem,
         status=b.status,
@@ -320,6 +343,11 @@ class SQLiteRepository:
             if assessment.reasons
             else None
         )
+        extras_enc = (
+            encrypt_pii(json.dumps(payload.dados_extras, ensure_ascii=False))
+            if payload.dados_extras
+            else None
+        )
 
         with self._session_factory() as db:
             existing = db.scalar(select(Beneficiary).where(Beneficiary.cpf_hash == cpf_hash))
@@ -343,6 +371,11 @@ class SQLiteRepository:
                 endereco_numero=encrypt_pii(payload.endereco_numero),
                 endereco_bairro=encrypt_pii(payload.endereco_bairro),
                 endereco_complemento=encrypt_pii(payload.endereco_complemento),
+                maps_place_id=payload.maps_place_id,
+                maps_formatted_address=encrypt_pii(payload.maps_formatted_address),
+                maps_lat=payload.maps_lat,
+                maps_lng=payload.maps_lng,
+                dados_extras=extras_enc,
                 observacoes=encrypt_pii(payload.observacoes),
                 origem=origem,
                 status="pendente",
@@ -490,6 +523,11 @@ class FirestoreRepository:
             endereco_numero=decrypt_pii(data.get("endereco_numero")),
             endereco_bairro=decrypt_pii(data.get("endereco_bairro")),
             endereco_complemento=decrypt_pii(data.get("endereco_complemento")),
+            maps_place_id=data.get("maps_place_id"),
+            maps_formatted_address=decrypt_pii(data.get("maps_formatted_address")),
+            maps_lat=data.get("maps_lat"),
+            maps_lng=data.get("maps_lng"),
+            dados_extras=_parse_extras(data.get("dados_extras")),
             observacoes=decrypt_pii(data.get("observacoes")),
             origem=data["origem"],
             status=data["status"],
@@ -596,6 +634,11 @@ class FirestoreRepository:
             if assessment.reasons
             else None
         )
+        extras_enc = (
+            encrypt_pii(json.dumps(payload.dados_extras, ensure_ascii=False))
+            if payload.dados_extras
+            else None
+        )
 
         transaction = self._client.transaction()
 
@@ -627,6 +670,11 @@ class FirestoreRepository:
                 "endereco_numero": encrypt_pii(payload.endereco_numero),
                 "endereco_bairro": encrypt_pii(payload.endereco_bairro),
                 "endereco_complemento": encrypt_pii(payload.endereco_complemento),
+                "maps_place_id": payload.maps_place_id,
+                "maps_formatted_address": encrypt_pii(payload.maps_formatted_address),
+                "maps_lat": payload.maps_lat,
+                "maps_lng": payload.maps_lng,
+                "dados_extras": extras_enc,
                 "observacoes": encrypt_pii(payload.observacoes),
                 "origem": origem,
                 "status": "pendente",

@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -46,8 +46,14 @@ class Beneficiary(Base):
     endereco_bairro: Mapped[str | None] = mapped_column(String(512), nullable=True)
     endereco_complemento: Mapped[str | None] = mapped_column(String(512), nullable=True)
 
+    maps_place_id: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    maps_formatted_address: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    maps_lat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    maps_lng: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    dados_extras: Mapped[str | None] = mapped_column(Text, nullable=True)
     observacoes: Mapped[str | None] = mapped_column(Text, nullable=True)
-    origem: Mapped[str] = mapped_column(String(20), nullable=False, default="autocadastro")
+    origem: Mapped[str] = mapped_column(String(20), nullable=False, default="voluntario")
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="pendente")
     duplicate_score: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     duplicate_flag: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

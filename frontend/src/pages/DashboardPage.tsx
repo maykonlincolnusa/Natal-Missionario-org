@@ -284,7 +284,7 @@ export function DashboardPage() {
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-stone-700">
                 <div>
                   <strong className="text-[#1B4332]">
-                    Classificação ML ativa (Scikit-Learn LogisticRegression + TF-IDF):
+                    Classificação ML ativa (Scikit-Learn + TF-IDF + Google Maps):
                   </strong>{' '}
                   {mlFeedback ||
                     'Cada aprovação ou recusa ensina o modelo a diferenciar famílias distintas de tentativas repetidas.'}
@@ -362,7 +362,12 @@ export function DashboardPage() {
                   Preencha os dados da família para garantir 1 cesta básica por residência.
                 </p>
               </div>
-              <BeneficiaryForm onSuccess={handleVolunteerSuccess} />
+              <BeneficiaryForm
+                onSuccess={handleVolunteerSuccess}
+                onBatchImported={async () => {
+                  await refreshData()
+                }}
+              />
             </div>
           </div>
         )}

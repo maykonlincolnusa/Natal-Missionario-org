@@ -1,9 +1,11 @@
 import type {
+  AddressValidateResponse,
   Beneficiary,
   BeneficiaryListResponse,
   BeneficiaryPayload,
   BeneficiaryStatus,
   CheckinLookupResponse,
+  ScanDocumentResponse,
   Stats,
   TokenResponse,
   User,
@@ -20,7 +22,8 @@ export class ApiError extends Error {
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers)
-  if (options.body && !headers.has('Content-Type')) {
+  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData
+  if (options.body && !isFormData && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
   }
   const method = (options.method || 'GET').toUpperCase()
@@ -87,6 +90,30 @@ export async function registerByVolunteer(payload: BeneficiaryPayload): Promise<
   return request<Beneficiary>('/api/beneficiaries', {
     method: 'POST',
     body: JSON.stringify(payload),
+  })
+}
+
+export async function validateAddress(payload: {
+  endereco_rua: string
+  endereco_numero: string
+  endereco_bairro: string
+  endereco_cep?: string
+  cidade?: string
+}): Promise<AddressValidateResponse> {
+  return request<AddressValidateResponse>('/api/beneficiaries/address/validate', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function scanDocument(files: File[]): Promise<ScanDocumentResponse> {
+  const form = new FormData()
+  for (const file of files) {
+    form.append('files', file)
+  }
+  return request<ScanDocumentResponse>('/api/beneficiaries/scan-document', {
+    method: 'POST',
+    body: form,
   })
 }
 

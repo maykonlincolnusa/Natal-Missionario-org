@@ -101,6 +101,11 @@ class BeneficiaryCreate(BaseModel):
     endereco_numero: str | None = Field(default=None, max_length=20)
     endereco_bairro: str | None = Field(default=None, max_length=120)
     endereco_complemento: str | None = Field(default=None, max_length=150)
+    maps_place_id: str | None = Field(default=None, max_length=256)
+    maps_formatted_address: str | None = Field(default=None, max_length=512)
+    maps_lat: float | None = None
+    maps_lng: float | None = None
+    dados_extras: dict[str, str] = Field(default_factory=dict)
     observacoes: str | None = Field(default=None, max_length=1000)
     lgpd_consent: bool = True
 
@@ -130,6 +135,8 @@ class BeneficiaryCreate(BaseModel):
         "endereco_numero",
         "endereco_bairro",
         "endereco_complemento",
+        "maps_place_id",
+        "maps_formatted_address",
         "observacoes",
         mode="before",
     )
@@ -151,6 +158,19 @@ class BeneficiaryCreate(BaseModel):
         if len(digits) != 8:
             raise ValueError("CEP deve conter 8 dígitos.")
         return digits
+
+    @field_validator("dados_extras", mode="before")
+    @classmethod
+    def clean_dados_extras(cls, v: Any) -> dict[str, str]:
+        if not isinstance(v, dict):
+            return {}
+        cleaned: dict[str, str] = {}
+        for k, val in list(v.items())[:60]:
+            key = str(k).strip()[:80]
+            text = str(val).strip()[:240] if val is not None else ""
+            if key and text:
+                cleaned[key] = text
+        return cleaned
 
     @model_validator(mode="after")
     def validate_address_requirement(self) -> "BeneficiaryCreate":
@@ -189,6 +209,11 @@ class BeneficiaryOut(BaseModel):
     endereco_numero: str | None
     endereco_bairro: str | None
     endereco_complemento: str | None
+    maps_place_id: str | None
+    maps_formatted_address: str | None
+    maps_lat: float | None
+    maps_lng: float | None
+    dados_extras: dict[str, str]
     observacoes: str | None
     origem: str
     status: str
@@ -238,3 +263,58 @@ class CheckinLookupResponse(BaseModel):
 
 class DeliverRequest(BaseModel):
     force_override: bool = False
+
+
+class AddressValidateRequest(BaseModel):
+    endereco_rua: str = Field(min_length=2, max_length=200)
+    endereco_numero: str = Field(min_length=1, max_length=20)
+    endereco_bairro: str = Field(min_length=2, max_length=120)
+    endereco_cep: str | None = None
+    cidade: str | None = Field(default=None, max_length=100)
+
+    @field_validator("endereco_cep", "cidade", mode="before")
+    @classmethod
+    def normalize_opt(cls, v: Any) -> Any:
+        return empty_to_none(v)
+
+
+class AddressValidateResponse(BaseModel):
+    validated: bool
+    place_id: str | None = None
+    formatted_address: str | None = None
+    lat: float | None = None
+    lng: float | None = None
+    precision: str | None = None
+    rua: str | None = None
+    numero: str | None = None
+    bairro: str | None = None
+    cep: str | None = None
+    existing_matches: list[RelatedMatchOut] = Field(default_factory=list)
+
+
+class ScannedCandidateOut(BaseModel):
+    nome: str | None = None
+    nome_mae: str | None = None
+    cpf: str | None = None
+    telefone: str | None = None
+    email: str | None = None
+    endereco_cep: str | None = None
+    endereco_rua: str | None = None
+    endereco_numero: str | None = None
+    endereco_bairro: str | None = None
+    endereco_complemento: str | None = None
+    observacoes: str | None = None
+    dados_extras: dict[str, str] = Field(default_factory=dict)
+
+
+class ScanDocumentResponse(BaseModel):
+    raw_text: str
+    confidence: float
+    pages_processed: int
+    primary: ScannedCandidateOut
+    candidates: list[ScannedCandidateOut]
+    warnings: list[str] = Field(default_factory=list)
+    maps_formatted_address: str | None = None
+    maps_place_id: str | None = None
+    maps_lat: float | None = None
+    maps_lng: float | None = None

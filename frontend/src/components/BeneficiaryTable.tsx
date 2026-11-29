@@ -1,5 +1,16 @@
 import { useState } from 'react'
-import { AlertTriangle, Check, Download, Search, Trash2, UserCheck, XCircle } from 'lucide-react'
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  MapPin,
+  Search,
+  Trash2,
+  UserCheck,
+  XCircle,
+} from 'lucide-react'
 import { formatPhone } from '../lib/masks'
 import type { Beneficiary, BeneficiaryStatus } from '../types'
 
@@ -58,6 +69,7 @@ export function BeneficiaryTable({
 }: BeneficiaryTableProps) {
   const [updatingId, setUpdatingId] = useState<number | null>(null)
   const [exporting, setExporting] = useState(false)
+  const [expandedExtrasId, setExpandedExtrasId] = useState<number | null>(null)
 
   async function handleStatusChange(
     id: number,
@@ -150,6 +162,8 @@ export function BeneficiaryTable({
               {items.map((item) => {
                 const pendingAlert =
                   item.duplicate_flag && !item.duplicate_reviewed && item.status !== 'recusado'
+                const extrasEntries = Object.entries(item.dados_extras || {})
+                const isExpanded = expandedExtrasId === item.id
                 return (
                   <tr
                     key={item.id}
@@ -174,7 +188,19 @@ export function BeneficiaryTable({
                     </td>
 
                     <td className="px-4 py-3.5 align-top max-w-sm">
-                      <div className="text-xs text-stone-700">{formatAddress(item)}</div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-stone-700">
+                        <span>{formatAddress(item)}</span>
+                        {(item.maps_formatted_address || item.maps_lat !== null) && (
+                          <span
+                            title={item.maps_formatted_address || 'Localização verificada'}
+                            className="inline-flex items-center gap-0.5 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-[#1B4332]"
+                          >
+                            <MapPin className="h-3 w-3" />
+                            Maps
+                          </span>
+                        )}
+                      </div>
+
                       {pendingAlert && (
                         <div className="mt-2 rounded-xl border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-950">
                           <div className="flex items-center gap-1.5 font-bold text-amber-900">
@@ -190,6 +216,35 @@ export function BeneficiaryTable({
                           )}
                         </div>
                       )}
+
+                      {extrasEntries.length > 0 && (
+                        <div className="mt-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedExtrasId(isExpanded ? null : item.id)
+                            }
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1B4332] hover:underline cursor-pointer"
+                          >
+                            {isExpanded ? (
+                              <ChevronUp className="h-3.5 w-3.5" />
+                            ) : (
+                              <ChevronDown className="h-3.5 w-3.5" />
+                            )}
+                            Ficha completa ({extrasEntries.length} campos)
+                          </button>
+                          {isExpanded && (
+                            <div className="mt-1.5 rounded-xl border border-stone-200 bg-stone-50 p-2.5 text-[11px] text-stone-700 space-y-1">
+                              {extrasEntries.map(([k, v]) => (
+                                <div key={k}>
+                                  <strong>{k}:</strong> {v}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
                       {item.observacoes && (
                         <div className="mt-1 rounded bg-stone-100 px-2 py-1 text-xs text-stone-700">
                           Obs.: {item.observacoes}

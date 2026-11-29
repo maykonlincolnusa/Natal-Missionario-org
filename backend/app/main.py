@@ -11,7 +11,8 @@ from app.config import settings
 from app.repository import get_repository
 from app.routers import auth, beneficiaries
 
-MAX_REQUEST_BODY_BYTES = 64 * 1024  # 64 KB
+MAX_REQUEST_BODY_BYTES = 128 * 1024  # 128 KB for JSON requests
+MAX_SCAN_BODY_BYTES = 11 * 1024 * 1024  # 11 MB for document OCR upload
 DEV_DEFAULT_SECRET = "dev-secret-change-in-production-natal-missionario-2026"
 
 
@@ -60,9 +61,14 @@ app = FastAPI(
 async def security_middleware(request: Request, call_next) -> Response:
     """Enforce payload limits, security headers, CSP, and no-store on API responses."""
     content_length = request.headers.get("content-length")
+    max_bytes = (
+        MAX_SCAN_BODY_BYTES
+        if request.url.path == "/api/beneficiaries/scan-document"
+        else MAX_REQUEST_BODY_BYTES
+    )
     if content_length:
         try:
-            if int(content_length) > MAX_REQUEST_BODY_BYTES:
+            if int(content_length) > max_bytes:
                 return JSONResponse(
                     status_code=status.HTTP_413_CONTENT_TOO_LARGE,
                     content={"detail": "Requisição excede o tamanho máximo permitido."},
@@ -78,13 +84,13 @@ async def security_middleware(request: Request, call_next) -> Response:
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Permissions-Policy"] = "camera=(self), microphone=(), geolocation=()"
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; "
         "script-src 'self'; "
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
         "font-src 'self' https://fonts.gstatic.com; "
-        "img-src 'self' data:; "
+        "img-src 'self' data: blob:; "
         "connect-src 'self'; "
         "frame-ancestors 'none'; "
         "base-uri 'self'; "

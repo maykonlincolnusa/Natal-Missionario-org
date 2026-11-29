@@ -1,11 +1,20 @@
 import csv
 import io
+import json
+from types import SimpleNamespace
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.responses import StreamingResponse
 
 from app.auth import get_current_user, require_admin, verify_csrf_for_cookie_auth
 from app.dedup import evaluate_household_duplicates, retrain_classifier_from_records
+from app.document_scanner import (
+    MAX_SCAN_FILES,
+    MAX_SCAN_TOTAL_BYTES,
+    ScannerConfigurationError,
+    scan_documents,
+)
+from app.maps_service import validate_and_geocode_address
 from app.ml_classifier import household_classifier
 from app.repository import (
     BeneficiaryRecord,
@@ -15,6 +24,8 @@ from app.repository import (
     get_repository,
 )
 from app.schemas import (
+    AddressValidateRequest,
+    AddressValidateResponse,
     BeneficiaryCreate,
     BeneficiaryListResponse,
     BeneficiaryOrigin,
@@ -24,6 +35,8 @@ from app.schemas import (
     CheckinLookupResponse,
     DeliverRequest,
     RelatedMatchOut,
+    ScanDocumentResponse,
+    ScannedCandidateOut,
     StatsResponse,
 )
 from app.security import get_client_ip, sanitize_csv_cell
@@ -40,6 +53,14 @@ STATUS_LABELS = {
     "aprovado": "Aprovado",
     "entregue": "Entregue",
     "recusado": "Recusado",
+}
+
+ALLOWED_SCAN_MIME_TYPES = {
+    "image/jpeg",
+    "image/jpg",
+    "image/png",
+    "image/webp",
+    "application/pdf",
 }
 
 
@@ -171,6 +192,158 @@ def retrain_ml_model(
     return status_info
 
 
+@router.post("/address/validate", response_model=AddressValidateResponse)
+def validate_address(
+    payload: AddressValidateRequest,
+    repo: DataRepository = Depends(get_repository),
+    _: UserRecord = Depends(get_current_user),
+    __: None = Depends(verify_csrf_for_cookie_auth),
+) -> AddressValidateResponse:
+    """Validate and geocode an address via Google Maps and check nearby household matches."""
+    geo = validate_and_geocode_address(
+        rua=payload.endereco_rua,
+        numero=payload.endereco_numero,
+        bairro=payload.endereco_bairro,
+        cep=payload.endereco_cep,
+        cidade=payload.cidade,
+    )
+
+    probe = SimpleNamespace(
+        nome="",
+        nome_mae=None,
+        telefone="",
+        email=None,
+        sem_endereco_fixo=False,
+        endereco_cep=geo.cep if (geo and geo.cep) else payload.endereco_cep,
+        endereco_rua=geo.rua if (geo and geo.rua) else payload.endereco_rua,
+        endereco_numero=payload.endereco_numero,
+        endereco_bairro=geo.bairro if (geo and geo.bairro) else payload.endereco_bairro,
+        endereco_complemento=None,
+        maps_place_id=geo.place_id if geo else None,
+        maps_lat=geo.lat if geo else None,
+        maps_lng=geo.lng if geo else None,
+    )
+    assessment = evaluate_household_duplicates(probe, repo.list_all_beneficiaries())
+    matches = [
+        RelatedMatchOut(
+            id=m.beneficiary_id,
+            protocolo=m.protocolo,
+            nome=m.nome,
+            status=m.status,
+            score=m.score,
+            reasons=m.reasons,
+        )
+        for m in assessment.matches
+    ]
+
+    if geo is None:
+        return AddressValidateResponse(validated=False, existing_matches=matches)
+
+    return AddressValidateResponse(
+        validated=True,
+        place_id=geo.place_id,
+        formatted_address=geo.formatted_address,
+        lat=geo.lat,
+        lng=geo.lng,
+        precision=geo.precision,
+        rua=geo.rua or payload.endereco_rua,
+        numero=geo.numero or payload.endereco_numero,
+        bairro=geo.bairro or payload.endereco_bairro,
+        cep=geo.cep or payload.endereco_cep,
+        existing_matches=matches,
+    )
+
+
+@router.post("/scan-document", response_model=ScanDocumentResponse)
+async def scan_document_endpoint(
+    request: Request,
+    files: list[UploadFile] = File(...),
+    repo: DataRepository = Depends(get_repository),
+    current_user: UserRecord = Depends(get_current_user),
+    _: None = Depends(verify_csrf_for_cookie_auth),
+) -> ScanDocumentResponse:
+    """Scan uploaded sheet/document images or PDF in memory via Cloud Vision OCR."""
+    if not files:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Envie ao menos uma foto ou PDF para leitura.",
+        )
+    if len(files) > MAX_SCAN_FILES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Envie no máximo {MAX_SCAN_FILES} páginas por leitura.",
+        )
+
+    loaded: list[tuple[str, str, bytes]] = []
+    total_bytes = 0
+    for f in files:
+        ctype = (f.content_type or "").lower()
+        if ctype not in ALLOWED_SCAN_MIME_TYPES:
+            raise HTTPException(
+                status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                detail="Formato não suportado. Use foto (JPG, PNG, WEBP) ou PDF.",
+            )
+        raw = await f.read()
+        total_bytes += len(raw)
+        if total_bytes > MAX_SCAN_TOTAL_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail="Os arquivos enviados ultrapassam o limite de 10 MB.",
+            )
+        loaded.append((f.filename or "documento", ctype, raw))
+
+    try:
+        result = scan_documents(loaded)
+    except ScannerConfigurationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+
+    maps_formatted = None
+    maps_place_id = None
+    maps_lat = None
+    maps_lng = None
+
+    if result.primary.endereco_rua and result.primary.endereco_numero:
+        geo = validate_and_geocode_address(
+            rua=result.primary.endereco_rua,
+            numero=result.primary.endereco_numero,
+            bairro=result.primary.endereco_bairro,
+            cep=result.primary.endereco_cep,
+        )
+        if geo is not None:
+            maps_formatted = geo.formatted_address
+            maps_place_id = geo.place_id
+            maps_lat = geo.lat
+            maps_lng = geo.lng
+            if not result.primary.endereco_bairro and geo.bairro:
+                result.primary.endereco_bairro = geo.bairro
+            if not result.primary.endereco_cep and geo.cep:
+                result.primary.endereco_cep = geo.cep
+
+    repo.record_audit_log(
+        action="scan_document",
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        ip_address=get_client_ip(request),
+        details=f"pages={result.pages_processed},candidates={len(result.candidates)}",
+    )
+
+    return ScanDocumentResponse(
+        raw_text=result.raw_text,
+        confidence=result.confidence,
+        pages_processed=result.pages_processed,
+        primary=ScannedCandidateOut(**result.primary.__dict__),
+        candidates=[ScannedCandidateOut(**c.__dict__) for c in result.candidates],
+        warnings=result.warnings,
+        maps_formatted_address=maps_formatted,
+        maps_place_id=maps_place_id,
+        maps_lat=maps_lat,
+        maps_lng=maps_lng,
+    )
+
+
 @router.get("/export.csv")
 def export_csv(
     request: Request,
@@ -200,10 +373,12 @@ def export_csv(
             "Email",
             "Sem Endereço Fixo",
             "Endereço",
+            "Endereço Google Maps",
             "Origem",
             "Status",
             "Score Duplicidade",
             "Alertas Duplicidade",
+            "Dados Extras da Ficha",
             "Cadastrado Por",
             "Observações",
             "Data",
@@ -211,6 +386,9 @@ def export_csv(
     )
 
     for item in rows:
+        extras_text = (
+            json.dumps(item.dados_extras, ensure_ascii=False) if item.dados_extras else ""
+        )
         raw_cells = [
             item.protocolo,
             item.nome,
@@ -220,10 +398,12 @@ def export_csv(
             item.email or "",
             "Sim" if item.sem_endereco_fixo else "Não",
             _format_address(item),
+            item.maps_formatted_address or "",
             ORIGIN_LABELS.get(item.origem, item.origem),
             STATUS_LABELS.get(item.status, item.status),
             str(item.duplicate_score),
             " | ".join(item.duplicate_reasons),
+            extras_text,
             item.cadastrado_por_nome or "Autocadastro",
             item.observacoes or "",
             item.created_at.strftime("%d/%m/%Y %H:%M"),
@@ -276,7 +456,22 @@ def register_by_volunteer(
     current_user: UserRecord = Depends(get_current_user),
     _: None = Depends(verify_csrf_for_cookie_auth),
 ) -> BeneficiaryOut:
-    """Register a beneficiary assisted by a logged-in volunteer."""
+    """Register a beneficiary assisted by a logged-in volunteer (with automatic Maps enrichment)."""
+    if not payload.sem_endereco_fixo and payload.maps_lat is None:
+        geo = validate_and_geocode_address(
+            rua=payload.endereco_rua,
+            numero=payload.endereco_numero,
+            bairro=payload.endereco_bairro,
+            cep=payload.endereco_cep,
+        )
+        if geo is not None:
+            payload.maps_place_id = geo.place_id
+            payload.maps_formatted_address = geo.formatted_address
+            payload.maps_lat = geo.lat
+            payload.maps_lng = geo.lng
+            if not payload.endereco_cep and geo.cep:
+                payload.endereco_cep = geo.cep
+
     try:
         beneficiary = repo.create_beneficiary(
             payload, origem="voluntario", volunteer=current_user

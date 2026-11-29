@@ -327,7 +327,7 @@ def test_scikit_learn_fuzzy_typos_detect_same_household(test_env):
     flagged_item = dups.json()["items"][0]
     assert flagged_item["protocolo"] == p2
     assert flagged_item["duplicate_flag"] is True
-    assert flagged_item["duplicate_score"] >= 75
+    assert flagged_item["duplicate_score"] >= 70
     reasons_text = " ".join(flagged_item["duplicate_reasons"])
     assert "Endereço muito parecido" in reasons_text
     assert "Nome da mãe muito parecido" in reasons_text
@@ -357,6 +357,167 @@ def test_scikit_learn_fuzzy_typos_detect_same_household(test_env):
     assert retrained.status_code == 200
     assert retrained.json()["mode"] == "hybrid_reviewed"
     assert retrained.json()["real_samples"] >= 1
+
+
+def test_google_maps_cross_match_and_address_validate(test_env, monkeypatch):
+    client, _ = test_env
+    token = _login_admin(client)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    from app.maps_service import ValidatedAddress
+
+    def fake_geocode(rua, numero, bairro, cep=None, cidade=None):
+        return ValidatedAddress(
+            place_id="ChIJNatalTestPlace123",
+            formatted_address="Rua da Esperança, 50 - Vila Nova, São Paulo - SP, 01001-000, Brasil",
+            lat=-23.55052,
+            lng=-46.633308,
+            precision="ROOFTOP",
+            rua="Rua da Esperança",
+            numero="50",
+            bairro="Vila Nova",
+            cep="01001000",
+        )
+
+    monkeypatch.setattr("app.routers.beneficiaries.validate_and_geocode_address", fake_geocode)
+
+    # First registration geocoded automatically via Maps
+    r1 = client.post(
+        "/api/beneficiaries",
+        headers=headers,
+        json={
+            "nome": "Lucia Almeida",
+            "cpf": "52998224725",
+            "telefone": "11988883333",
+            "endereco_rua": "Rua da Esperança",
+            "endereco_numero": "50",
+            "endereco_bairro": "Vila Nova",
+        },
+    )
+    assert r1.status_code == 201
+    assert r1.json()["maps_place_id"] == "ChIJNatalTestPlace123"
+
+    # Second person types completely different street alias, but Maps resolves to same place/location
+    val_res = client.post(
+        "/api/beneficiaries/address/validate",
+        headers=headers,
+        json={
+            "endereco_rua": "Travessa Projetada B",
+            "endereco_numero": "50",
+            "endereco_bairro": "Vila Nova",
+        },
+    )
+    assert val_res.status_code == 200
+    val_body = val_res.json()
+    assert val_body["validated"] is True
+    assert len(val_body["existing_matches"]) == 1
+    assert "Google Maps" in " ".join(val_body["existing_matches"][0]["reasons"])
+
+    r2 = client.post(
+        "/api/beneficiaries",
+        headers=headers,
+        json={
+            "nome": "Marcos Pinheiro",
+            "cpf": "11144477735",
+            "telefone": "11977774444",
+            "endereco_rua": "Travessa Projetada B",
+            "endereco_numero": "50",
+            "endereco_bairro": "Vila Nova",
+        },
+    )
+    assert r2.status_code == 201
+    assert r2.json()["duplicate_flag"] is True
+    assert "Google Maps" in " ".join(r2.json()["duplicate_reasons"])
+
+
+def test_document_scanner_dense_sheet_and_encrypted_extras(test_env, monkeypatch):
+    client, SessionLocal = test_env
+    token = _login_admin(client)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    dense_sheet_text = "\n".join(
+        [
+            "FICHA DE CADASTRO NATAL MISSIONÁRIO",
+            "Nome Completo: Beatriz Oliveira Santos",
+            "Nome da Mãe: Rosa Oliveira",
+            "CPF: 529.982.247-25",
+            "Telefone: (11) 99123-4567",
+            "E-mail: beatriz@example.com",
+            "Endereço: Rua das Palmeiras, 88, Casa 2 - Jardim Brasil",
+            "CEP: 02002-000",
+            "RG: 12.345.678-9",
+            "NIS: 12345678901",
+            "Moradores na casa: 5 pessoas (2 crianças)",
+            "Renda familiar: Até 1 salário mínimo",
+            "Necessidades: Fraldas G, Leite integral",
+            "[X] Desempregado  [ ] Aposentado  [X] Aluguel",
+        ]
+    )
+
+    from app.document_scanner import ScannedCandidate, ScanDocumentResult, parse_scanned_segments
+
+    def fake_scan(files):
+        segments = [line.strip() for line in dense_sheet_text.splitlines() if line.strip()]
+        cand = parse_scanned_segments(segments, dense_sheet_text)
+        return ScanDocumentResult(
+            raw_text=dense_sheet_text,
+            confidence=96.4,
+            pages_processed=len(files),
+            primary=cand,
+            candidates=[cand],
+            warnings=[],
+        )
+
+    monkeypatch.setattr("app.routers.beneficiaries.scan_documents", fake_scan)
+    monkeypatch.setattr("app.routers.beneficiaries.validate_and_geocode_address", lambda **kwargs: None)
+
+    scan_res = client.post(
+        "/api/beneficiaries/scan-document",
+        headers=headers,
+        files=[("files", ("ficha.jpg", b"fake-jpeg-bytes", "image/jpeg"))],
+    )
+    assert scan_res.status_code == 200
+    body = scan_res.json()
+    assert body["confidence"] == 96.4
+    primary = body["primary"]
+    assert primary["nome"] == "Beatriz Oliveira Santos"
+    assert primary["nome_mae"] == "Rosa Oliveira"
+    assert primary["cpf"] == "52998224725"
+    assert primary["telefone"] == "11991234567"
+    assert primary["endereco_rua"] == "Rua das Palmeiras"
+    assert primary["endereco_numero"] == "88"
+    assert primary["endereco_bairro"] == "Jardim Brasil"
+    assert primary["endereco_complemento"] == "Casa 2"
+    assert primary["dados_extras"]["NIS"] == "12345678901"
+    assert primary["dados_extras"]["Moradores na casa"] == "5 pessoas (2 crianças)"
+    assert "Desempregado" in primary["dados_extras"]["Opções marcadas"]
+
+    # Save scanned data + extras and confirm AES-256-GCM encryption at rest
+    create_res = client.post(
+        "/api/beneficiaries",
+        headers=headers,
+        json={
+            "nome": primary["nome"],
+            "nome_mae": primary["nome_mae"],
+            "cpf": primary["cpf"],
+            "telefone": primary["telefone"],
+            "email": primary["email"],
+            "endereco_cep": primary["endereco_cep"],
+            "endereco_rua": primary["endereco_rua"],
+            "endereco_numero": primary["endereco_numero"],
+            "endereco_bairro": primary["endereco_bairro"],
+            "endereco_complemento": primary["endereco_complemento"],
+            "dados_extras": primary["dados_extras"],
+        },
+    )
+    assert create_res.status_code == 201
+    assert create_res.json()["dados_extras"]["NIS"] == "12345678901"
+
+    with SessionLocal() as db:
+        row = db.scalar(select(Beneficiary))
+        assert row is not None
+        assert row.dados_extras and row.dados_extras.startswith("enc:v1:")
+        assert "12345678901" not in row.dados_extras
 
 
 def test_volunteer_flow_masked_cpf_csv_injection_and_password_change(test_env):

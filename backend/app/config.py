@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./natal_missionario.db"
     secret_key: str = "dev-secret-change-in-production-natal-missionario-2026"
     data_encryption_key: str | None = None
+    google_api_key: str | None = None
     access_token_expire_minutes: int = 240
     cookie_name: str = "nm_session"
     cookie_secure: bool = False

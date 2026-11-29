@@ -27,6 +27,11 @@ export interface BeneficiaryPayload {
   endereco_numero?: string
   endereco_bairro?: string
   endereco_complemento?: string
+  maps_place_id?: string
+  maps_formatted_address?: string
+  maps_lat?: number
+  maps_lng?: number
+  dados_extras?: Record<string, string>
   observacoes?: string
   lgpd_consent?: boolean
 }
@@ -45,6 +50,11 @@ export interface Beneficiary {
   endereco_numero: string | null
   endereco_bairro: string | null
   endereco_complemento: string | null
+  maps_place_id: string | null
+  maps_formatted_address: string | null
+  maps_lat: number | null
+  maps_lng: number | null
+  dados_extras: Record<string, string>
   observacoes: string | null
   origem: BeneficiaryOrigin
   status: BeneficiaryStatus
@@ -91,3 +101,47 @@ export interface CheckinLookupResponse {
   household_warnings: string[]
   related_matches: RelatedMatch[]
 }
+
+export interface AddressValidateResponse {
+  validated: boolean
+  place_id: string | null
+  formatted_address: string | null
+  lat: number | null
+  lng: number | null
+  precision: string | null
+  rua: string | null
+  numero: string | null
+  bairro: string | null
+  cep: string | null
+  existing_matches: RelatedMatch[]
+}
+
+export interface ScannedCandidate {
+  nome: string | null
+  nome_mae: string | null
+  cpf: string | null
+  telefone: string | null
+  email: string | null
+  endereco_cep: string | null
+  endereco_rua: string | null
+  endereco_numero: string | null
+  endereco_bairro: string | null
+  endereco_complemento: string | null
+  observacoes: string | null
+  dados_extras: Record<string, string>
+}
+
+export interface ScanDocumentResponse {
+  raw_text: string
+  confidence: number
+  pages_processed: intOrNumber
+  primary: ScannedCandidate
+  candidates: ScannedCandidate[]
+  warnings: string[]
+  maps_formatted_address: string | null
+  maps_place_id: string | null
+  maps_lat: number | null
+  maps_lng: number | null
+}
+
+type intOrNumber = number

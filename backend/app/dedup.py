@@ -8,6 +8,7 @@ import numpy as np
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
+from app.maps_service import haversine_meters
 from app.ml_classifier import household_classifier
 
 _STREET_PREFIXES = {
@@ -130,6 +131,9 @@ def _extract_features_against_records(
     cand_number = normalize_text(getattr(candidate, "endereco_numero", None))
     cand_bairro = normalize_text(getattr(candidate, "endereco_bairro", None))
     cand_comp = normalize_text(getattr(candidate, "endereco_complemento", None))
+    cand_place_id = getattr(candidate, "maps_place_id", None)
+    cand_lat = getattr(candidate, "maps_lat", None)
+    cand_lng = getattr(candidate, "maps_lng", None)
 
     ex_streets = [normalize_street(getattr(r, "endereco_rua", None)) for r in records]
     ex_mothers = [normalize_text(getattr(r, "nome_mae", None)) for r in records]
@@ -168,10 +172,17 @@ def _extract_features_against_records(
         ex_number = normalize_text(getattr(existing, "endereco_numero", None))
         ex_bairro = normalize_text(getattr(existing, "endereco_bairro", None))
         ex_comp = normalize_text(getattr(existing, "endereco_complemento", None))
+        ex_place_id = getattr(existing, "maps_place_id", None)
+        ex_lat = getattr(existing, "maps_lat", None)
+        ex_lng = getattr(existing, "maps_lng", None)
 
         same_address_exact = 0.0
         fuzzy_address_sim = 0.0
+        maps_location_match = 0.0
         diff_complement = 1.0 if (cand_comp and ex_comp and cand_comp != ex_comp) else 0.0
+        same_or_missing_number = (
+            not cand_number or not ex_number or cand_number == ex_number
+        )
 
         if not cand_no_addr and not ex_no_addr and cand_number and ex_number and cand_number == ex_number:
             same_cep = bool(cand_cep and ex_cep and cand_cep == ex_cep)
@@ -190,6 +201,27 @@ def _extract_features_against_records(
                     reasons.append(f"Endereço muito parecido ({pct}%, complemento diferente)")
                 else:
                     reasons.append(f"Endereço muito parecido ({pct}%)")
+
+        if not cand_no_addr and not ex_no_addr and same_or_missing_number:
+            if cand_place_id and ex_place_id and cand_place_id == ex_place_id:
+                maps_location_match = 1.0
+                if diff_complement:
+                    reasons.append("Mesma localização no Google Maps (complemento diferente)")
+                else:
+                    reasons.append("Mesma localização no Google Maps")
+            elif (
+                cand_lat is not None
+                and cand_lng is not None
+                and ex_lat is not None
+                and ex_lng is not None
+            ):
+                dist_m = haversine_meters(cand_lat, cand_lng, ex_lat, ex_lng)
+                if dist_m <= 20.0:
+                    maps_location_match = 0.95
+                    reasons.append(f"Localização a {int(round(dist_m))}m no Google Maps")
+                elif dist_m <= 40.0 and cand_number and ex_number and cand_number == ex_number:
+                    maps_location_match = 0.75
+                    reasons.append(f"Localização a {int(round(dist_m))}m no Google Maps")
 
         ex_mother = ex_mothers[idx]
         mother_sim_val = 0.0
@@ -233,6 +265,7 @@ def _extract_features_against_records(
                 same_email,
                 same_surname_bairro,
                 name_sim_same_bairro,
+                maps_location_match,
             ]
         )
         reasons_per_record.append(reasons)
@@ -245,7 +278,7 @@ def evaluate_household_duplicates(
     existing_records: list[Any],
     exclude_id: int | None = None,
 ) -> DuplicateAssessment:
-    """Evaluate household duplicate risk using TF-IDF similarity + LogisticRegression ML."""
+    """Evaluate household duplicate risk using TF-IDF + Google Maps + LogisticRegression ML."""
     active_records = [
         rec
         for rec in existing_records
