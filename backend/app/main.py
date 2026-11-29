@@ -139,7 +139,10 @@ def mount_spa_routes(application: FastAPI, static_path: Path) -> None:
             if candidate.is_relative_to(static_path) and candidate.is_file():
                 return FileResponse(candidate)
 
-        return FileResponse(static_path / "index.html")
+        return FileResponse(
+            static_path / "index.html",
+            headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+        )
 
 
 _static_path = _resolve_static_dir()

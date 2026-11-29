@@ -200,6 +200,26 @@ export function BeneficiaryTable({
                           </span>
                         )}
                       </div>
+                      {(item.maps_formatted_address ||
+                        (item.maps_lat !== null && item.maps_lng !== null)) && (
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-emerald-800">
+                          {item.maps_formatted_address && (
+                            <span className="truncate max-w-[260px]" title={item.maps_formatted_address}>
+                              Google Maps: {item.maps_formatted_address}
+                            </span>
+                          )}
+                          {item.maps_lat !== null && item.maps_lng !== null && (
+                            <a
+                              href={`https://www.google.com/maps/search/?api=1&query=${item.maps_lat},${item.maps_lng}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="font-semibold underline hover:text-emerald-950"
+                            >
+                              Ver no mapa
+                            </a>
+                          )}
+                        </div>
+                      )}
 
                       {pendingAlert && (
                         <div className="mt-2 rounded-xl border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-950">

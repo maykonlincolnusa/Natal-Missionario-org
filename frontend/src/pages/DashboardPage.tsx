@@ -7,8 +7,10 @@ import {
   Gift,
   KeyRound,
   LogOut,
+  MapPin,
   PackageCheck,
   QrCode,
+  ScanLine,
   UserPlus,
   Users,
   X,
@@ -44,6 +46,7 @@ export function DashboardPage() {
   const [errorBanner, setErrorBanner] = useState<string | null>(null)
   const [mlFeedback, setMlFeedback] = useState<string | null>(null)
   const [retrainingMl, setRetrainingMl] = useState(false)
+  const [autoOpenScanner, setAutoOpenScanner] = useState(false)
 
   const [showPwdModal, setShowPwdModal] = useState(false)
   const [currentPwd, setCurrentPwd] = useState('')
@@ -260,7 +263,7 @@ export function DashboardPage() {
           </button>
         </div>
 
-        <div className="mb-6 flex flex-wrap gap-2.5 print:hidden">
+        <div className="mb-6 flex flex-wrap items-center gap-2.5 print:hidden">
           {tabButton('list', 'Lista de Cadastros', ClipboardList)}
           {tabButton(
             'duplicates',
@@ -270,6 +273,17 @@ export function DashboardPage() {
           )}
           {tabButton('checkin', 'Check-in de Entrega', QrCode)}
           {tabButton('new', 'Novo Cadastro', UserPlus)}
+          <button
+            type="button"
+            onClick={() => {
+              setTab('new')
+              setAutoOpenScanner(true)
+            }}
+            className="inline-flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-sm font-bold text-[#1B4332] shadow-sm transition hover:bg-emerald-100 cursor-pointer sm:ml-auto"
+          >
+            <ScanLine className="h-4 w-4" />
+            <span>Escanear Ficha / Documento</span>
+          </button>
         </div>
 
         {errorBanner && (
@@ -316,6 +330,35 @@ export function DashboardPage() {
                 )}
               </div>
             )}
+            {tab === 'list' && !loadingList && items.length === 0 && !search && !statusFilter && (
+              <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4">
+                <div className="text-sm text-stone-700">
+                  <strong className="text-[#1B4332]">Nenhum cadastro encontrado nesta base ainda.</strong>{' '}
+                  Cadastre uma família ou escaneie uma ficha/documento pela câmera ou arquivo.
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setTab('new')}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#1B4332] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#143325] cursor-pointer"
+                  >
+                    <UserPlus className="h-4 w-4" />
+                    Novo Cadastro
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab('new')
+                      setAutoOpenScanner(true)
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#1B4332] bg-white px-3.5 py-2 text-xs font-bold text-[#1B4332] hover:bg-emerald-100 cursor-pointer"
+                  >
+                    <ScanLine className="h-4 w-4" />
+                    Escanear Ficha / Documento
+                  </button>
+                </div>
+              </div>
+            )}
             <BeneficiaryTable
               items={items}
               loading={loadingList}
@@ -341,9 +384,30 @@ export function DashboardPage() {
             {createdBanner && (
               <div className="flex items-start gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-950">
                 <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#1B4332]" />
-                <div className="text-sm">
-                  <strong>{createdBanner.nome}</strong> cadastrado(a) com sucesso! Protocolo:{' '}
-                  <span className="font-mono font-bold">{createdBanner.protocolo}</span>.
+                <div className="text-sm space-y-1">
+                  <div>
+                    <strong>{createdBanner.nome}</strong> cadastrado(a) com sucesso! Protocolo:{' '}
+                    <span className="font-mono font-bold">{createdBanner.protocolo}</span>.
+                  </div>
+                  {(createdBanner.maps_formatted_address ||
+                    (createdBanner.maps_lat !== null && createdBanner.maps_lng !== null)) && (
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-emerald-900">
+                      <MapPin className="h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        {createdBanner.maps_formatted_address || 'Localização georreferenciada via Google Maps'}
+                      </span>
+                      {createdBanner.maps_lat !== null && createdBanner.maps_lng !== null && (
+                        <a
+                          href={`https://www.google.com/maps/search/?api=1&query=${createdBanner.maps_lat},${createdBanner.maps_lng}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-bold underline hover:text-emerald-950"
+                        >
+                          Ver pino no Google Maps
+                        </a>
+                      )}
+                    </div>
+                  )}
                   {createdBanner.duplicate_flag && (
                     <span className="mt-1 block font-semibold text-amber-900">
                       Atenção: sinalizado como possível mesma família ({createdBanner.duplicate_score}%).
@@ -364,6 +428,8 @@ export function DashboardPage() {
               </div>
               <BeneficiaryForm
                 onSuccess={handleVolunteerSuccess}
+                autoOpenScanner={autoOpenScanner}
+                onScannerOpened={() => setAutoOpenScanner(false)}
                 onBatchImported={async () => {
                   await refreshData()
                 }}

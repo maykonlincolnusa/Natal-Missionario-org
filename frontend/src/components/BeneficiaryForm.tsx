@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import {
   AlertTriangle,
   CheckCircle2,
@@ -18,6 +18,8 @@ import { DocumentScannerModal, type ScannerApplyPayload } from './DocumentScanne
 interface BeneficiaryFormProps {
   onSuccess: (result: Beneficiary) => void
   onBatchImported?: (importedCount: number, flaggedCount: number) => Promise<void>
+  autoOpenScanner?: boolean
+  onScannerOpened?: () => void
 }
 
 interface FormErrors {
@@ -31,7 +33,12 @@ interface FormErrors {
   endereco_bairro?: string
 }
 
-export function BeneficiaryForm({ onSuccess, onBatchImported }: BeneficiaryFormProps) {
+export function BeneficiaryForm({
+  onSuccess,
+  onBatchImported,
+  autoOpenScanner,
+  onScannerOpened,
+}: BeneficiaryFormProps) {
   const [nome, setNome] = useState('')
   const [nomeMae, setNomeMae] = useState('')
   const [cpf, setCpf] = useState('')
@@ -57,6 +64,13 @@ export function BeneficiaryForm({ onSuccess, onBatchImported }: BeneficiaryFormP
   const [mapsError, setMapsError] = useState<string | null>(null)
 
   const [scannerOpen, setScannerOpen] = useState(false)
+
+  useEffect(() => {
+    if (autoOpenScanner) {
+      setScannerOpen(true)
+      onScannerOpened?.()
+    }
+  }, [autoOpenScanner, onScannerOpened])
   const [errors, setErrors] = useState<FormErrors>({})
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
